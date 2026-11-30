@@ -1,0 +1,9 @@
+.next/
+node_modules/
+.data/
+.env*
+!.env.example
+next-env.d.ts
+.DS_Store
+submission/*.mp4
+*.tsbuildinfo

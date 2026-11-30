@@ -1,0 +1,35 @@
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://demo:demo@db:5432/grievances}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_TRANSCRIBE_MODEL: ${AI_TRANSCRIBE_MODEL:-gpt-transcribe}
+      DEMO_MODE: ${DEMO_MODE:-true}
+      MEDIA_RETENTION_DAYS: ${MEDIA_RETENTION_DAYS:-30}
+    volumes:
+      - media:/app/.data
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgis/postgis:16-3.5-alpine
+    platform: linux/amd64
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: grievances
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./migrations/001_initial.sql:/docker-entrypoint-initdb.d/20-grievances.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U demo -d grievances"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  database:
+  media:

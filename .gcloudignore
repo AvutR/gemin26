@@ -1,0 +1,10 @@
+.git
+.gcloudignore
+.next
+node_modules
+.data
+.env*
+submission
+next-env.d.ts
+*.tsbuildinfo
+.DS_Store

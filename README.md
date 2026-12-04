@@ -1,54 +1,45 @@
-# Voice-first civic grievances
+# RouteNote
 
-A Round 2 prototype for Tamil Nadu. Residents can speak or type a complaint, review the suggested routing, and follow its progress through a simulated officer queue.
+**One job for a deskless FMCG route rep:** after a shop visit, log one shelf stockout and a follow-up. Capture the outlet, product, replenishment quantity and follow-up window. Review the draft, then save it to the prototype CRM. The CRM is the visit log inside RouteNote.
 
-## Quick start
-
-Install Node.js 22 or newer and run these commands from the repository root.
-
-```sh
-npm ci
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) and select **Try a sample complaint** to start without a microphone. This setup requires no API key, environment file, or external database. The app stores demo data locally in `.data/` and uses a simulated dispatch queue.
-
-### Docker with PostgreSQL
+## Run without keys
 
 ```sh
 docker compose up --build
 ```
 
-Open the same address. Compose starts the app and PostgreSQL with local demo credentials and persists data in Docker volumes. The PostGIS container uses amd64 emulation on Apple Silicon. For optional configuration, see [.env.example](.env.example).
+Open http://localhost:3000. The app requires no `.env` file and keeps local visits in a Docker volume. Choose a Tanglish or Hinglish scenario. Listen to the noisy clip, complete the manual form, then try the preset rehearsal draft. The rehearsal checks the interface and save flow. It does not measure AI accuracy or count toward voice savings.
 
-## Try the complete workflow
+For a Node.js 22+ run, use `npm ci` and `npm run dev`. With the app running, `npm run smoke` verifies both fixtures, visit writes, validation, retry behavior and browser-session isolation. It creates test visits in its own session. Run `npm test` for unit tests.
 
-1. In **Citizen demo**, choose Tamil, Hindi or English. Choose **Tap to speak**, consent, and record. Keep the recording and edit or type its transcript if browser recognition is unavailable. **Try a sample complaint** provides a branch-over-wires scenario in the selected language.
-2. Add a district and a landmark, or grant location permission. Add an attachment if useful. Review the routing and safety guidance, then **Submit to demo queue**.
-3. Select **Officer demo** in the role menu. Open the new report, review the original statement and audio, and assign it. Set it to **In progress**, then **Resolved** with a public message.
-4. Switch back to **Citizen demo**. Open **My complaints** and confirm the resolution, or reopen the report. The same browser retains the citizen session during role changes.
-5. **Admin demo** can configure a jurisdiction-specific route or choose a manual/portal handoff. Configured escalation requires an official timeline source. It is exposed as an action once the configured deadline has passed.
+## Deploy to Google Cloud
 
-## Data and integrations
+[![Open in Cloud Shell](https://gstatic.com/cloudssh/images/open-btn.png)](https://ssh.cloud.google.com/cloudshell/open?cloudshell_git_repo=https%3A%2F%2Fgithub.com%2FAvutR%2Fwispr26&cloudshell_tutorial=docs%2Fcloud-shell.md)
 
-- The role picker grants demo access in the current browser. Use sample data. Set `DEMO_MODE=false` to disable both simulated staff access and simulated dispatch. Production staff authentication and authorization must be configured before handling real reports.
-- Media files use AES-256-GCM and authenticated API reads. By default files expire after 30 days and are removed during a later request-driven sweep. Metadata and report timelines persist. Map sharing is opt-in for citizen GPS data, with approximate coordinates on the citizen map.
-- Tamil and English recording can populate category, district, location and duration from spoken details. The resident reviews suggestions and can use **Fill from transcript** after editing or entering text. Unstated or ambiguous district details stay blank. Browser speech availability depends on the browser and device. The no-key path includes recording, playback, browser recognition where available, editable text and local field extraction.
-- The registry is a demo routing suggestion. The Tamil Nadu grievance portal is an external handoff, and downloads are plain-text complaint packets. Every demo ID and acknowledgement stays internal. The app does not send email or dispatch to a government API.
-- Issues are compared using category, distance or normalized location, and text overlap. The map plots latitude and longitude without third-party tiles. PostGIS is available in Compose, while this prototype runs proximity calculations in TypeScript.
-- The prototype handles processing in request handlers, timeline updates in the database transaction, and eligibility for reminders/escalation on read. A durable job queue and out-of-band notifications are future integration work.
-
-## Verification
+Use a billing-enabled project you own or administer. In Cloud Shell, run one command and enter the project ID at the prompt.
 
 ```sh
-npm test
-npm run build
+bash scripts/deploy-gcp.sh --preview
 ```
 
-With the app already running without a key, run `npm run smoke` in another terminal. It creates a sample report and tests draft editing, idempotent dispatch, media isolation, officer updates, resolution confirmation and reopening. Set `APP_URL` for a different address.
+Open **Web Preview** on port **8080** once the proxy starts. From a local terminal, sign in with `gcloud auth login` and open http://localhost:8080 instead. To deploy without opening a proxy, run `bash scripts/deploy-gcp.sh PROJECT_ID`. The optional second argument sets the Cloud Run region and the location of a newly created Firestore database. It defaults to `asia-south1`. An existing Native mode default database is reused in its current location.
 
-## Tamil and English transcription
+The script checks billing, enables the APIs, creates separate build and runtime service accounts, assigns their roles, and deploys from source through Cloud Build and Artifact Registry. It keeps Cloud Run private. The active account needs Cloud Run Invoker access to use the preview. For an invited reviewer, grant that access on the service. [Cloud Shell quick launch](https://docs.cloud.google.com/shell/docs/open-in-cloud-shell) · [Cloud Run source deployment](https://docs.cloud.google.com/run/docs/deploying-source-code)
 
-For cloud transcription, create a local `.env` with `AI_API_KEY` set and run `docker compose up --build`. For `npm run dev`, use `.env.local` instead. Keep the key out of Git. The default `AI_TRANSCRIBE_MODEL` is `gpt-transcribe`.
+```sh
+gcloud run services add-iam-policy-binding routenote --project PROJECT_ID --region asia-south1 \
+  --member user:REVIEWER_EMAIL --role roles/run.invoker
+```
 
-Choose Tamil or English, open the microphone, grant recording consent, and select the optional cloud processing checkbox. Speak naturally and include the location and duration if known. When recording stops, the app transcribes the complete audio and fills blank form fields. It preserves the audio and any manual transcript edits. If the cloud request fails, the app uses the live browser transcript when available. The browser may use its own speech service. The sample complaint exercises form filling without a key or microphone.
+With the proxy running, run `CHECK_CLOUD=1 APP_URL=http://localhost:8080 npm run smoke` in a second terminal. It sends both bundled MP3 files to Vertex AI, checks the four proposed fields per clip, and verifies that Firestore can save and retrieve visits. A separate human trial is required for timing evidence.
+
+Cloud Run serves the app over HTTPS and uses its managed service identity. Gemini 3.5 Flash on Vertex AI reads a short audio clip directly and returns a schema-constrained transcript and draft. Firestore stores confirmed fields, timings and corrections. The app does not store audio or transcripts in Firestore. The Vertex global endpoint processes audio, so use synthetic data or approved, consented rep summaries for the pilot. The app uses a browser-scoped visit log, with the latest 100 saved attempts available per browser. Export the CSV before clearing cookies or switching devices. [Cloud Run identity](https://docs.cloud.google.com/run/docs/securing/service-identity) · [Gemini audio input](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/audio-understanding) · [Firestore Native mode](https://docs.cloud.google.com/firestore/native/docs/manage-databases)
+
+## Demo and ROI pilot
+
+1. **Show the frontline job.** A distributor rep leaves a noisy shop. A lime soda facing is empty. The rep has to log the exact SKU and replenishment quantity before moving to the next outlet.
+2. **Compare the same task in both modes.** On Cloud Run, pick one clip and start the comparison. Play it in both modes. In manual mode complete the four fields yourself. In voice mode extract the draft, review the code-switched transcript, fix any incorrect or missing fields and save. The visit log shows the follow-up.
+3. **Collect a baseline.** Recruit at least 10 route reps and assign one counterbalanced paired trial per language per rep where feasible. Use Tamil-speaking reps for Tanglish and Hindi-speaking reps for Hinglish. Alternate which mode goes first across participants and record order. Use the same phone and audio for both modes. Keep synthetic fixture results separate from field evidence. For field evidence, repeat the protocol using consented, representative notes recorded in the actual work setting and score against a facilitator's reference before reporting results. Record abandoned attempts, retries and reasons separately.
+4. **Report results.** The app times start to Save click, including listening, model wait and review. Export the CSV to report manual and voice medians, paired savings, completed and correct counts, draft corrections and fallback rate. Count an incorrect voice result as a quality failure even when it looks fast. The dashboard uses only correct, matched manual and live voice pairs and can show negative savings. A proposed pilot gate is at least 25% median paired time reduction with at least 90% correct completed voice entries. These are targets, and no savings are claimed before the trial.
+
+The two bundled MP3 fixtures use synthetic speech and added pink noise. The Tanglish clip asks for 24 units of Lime Soda 250 ml at Sri Murugan Stores with follow-up tomorrow. The Hinglish clip asks for 12 units of Orange Drink 500 ml at Gupta Kirana with follow-up in two days. For a new live note, select **Own visit**, record or upload audio, review the draft and save it. Own visits are excluded from fixture scoring.

@@ -46,6 +46,7 @@ function headers(req:NextRequest,response:NextResponse,id:string) {
 }
 type Context={params:Promise<{action:string[]}>};
 export async function GET(req:NextRequest,{params}:Context) {
+  if (process.env.K_SERVICE) return fail('Endpoint not found.',404);
   const [action,id,mediaId]= (await params).action;
   const auth=session(req);
   const owner=auth.id||randomBytes(18).toString('hex');
@@ -87,6 +88,7 @@ const handle=(error:unknown)=>{
   return fail('The service could not complete the request. Please retry.',500);
 };
 export async function POST(req:NextRequest,{params}:Context) {
+  if (process.env.K_SERVICE) return fail('Endpoint not found.',404);
   const [action,id]=(await params).action;
   const auth=session(req);
   const owner=auth.id;

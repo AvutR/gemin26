@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { followUpDate, score, submissionSchema } from '../../../lib/field';
-import { cloudEnabled, extractAudio, listEntries, saveEntry } from '../../../lib/field-server';
+import { closeSchema, followUpDate, scenarioSchema, score, submissionSchema } from '../../../lib/field';
+import { cloudEnabled, extractAudio, extractOutcome, getWorkEntry, listEntries, logFailure, logOperation, saveEntry, saveOutcome, sharedQueue } from '../../../lib/field-server';
 
 export const runtime = 'nodejs';
 const sessionCookie = 'routenote_session';
@@ -18,15 +18,17 @@ function session(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  const started = performance.now();
   const existing = session(req);
   const id = existing || randomUUID();
   try {
-    const response = json({ cloudEnabled, entries: existing ? await listEntries(id) : [] });
+    const response = json({ cloudEnabled, sharedQueue, entries: existing || sharedQueue ? await listEntries(id) : [] });
     if (!existing) response.cookies.set(sessionCookie, id, {
       httpOnly: true, sameSite: 'strict', secure: Boolean(process.env.K_SERVICE), path: '/', maxAge: 30 * 24 * 60 * 60,
     });
     return response;
-  } catch {
+  } catch (error) {
+    logFailure('stockout.list_failed', started, error);
     return json({ error: 'Could not load the visit log. Please retry.' }, 503);
   }
 }
@@ -67,24 +69,49 @@ export async function POST(req: NextRequest) {
     if (!(audio instanceof File) || !audio.size || audio.size > maxAudio || !supportedAudio.has(mime)) {
       return json({ error: 'Use WebM, MP4, Ogg, WAV or MP3 audio under 4 MB.' }, 400);
     }
+    const started = performance.now();
     try {
-      const started = performance.now();
-      return json({ draft: await extractAudio(audio, mime), extractionMs: Math.round(performance.now() - started) });
+      const target = form.get('entryId');
+      if (target !== null) {
+        if (typeof target !== 'string' || !uuid.test(target)) return json({ error: 'Invalid stockout.' }, 400);
+        const entry = await getWorkEntry(id, target);
+        if (!entry) return json({ error: 'Stockout not found.' }, 404);
+        return json(await extractOutcome(audio, mime, entry.entry));
+      }
+      const fixture = scenarioSchema.safeParse(form.get('scenario')).success;
+      return json({ draft: await extractAudio(audio, mime, fixture), extractionMs: Math.round(performance.now() - started) });
     } catch (error) {
-      console.error('Field voice extraction failed', error instanceof Error ? error.name : 'unknown');
+      logFailure('voice.extraction_failed', started, error);
       return json({ error: 'Voice extraction failed. Retry the audio or fill in the visit manually.' }, 502);
     }
   }
   if (!type.startsWith('application/json')) return json({ error: 'Invalid visit payload.' }, 400);
   const payload = await readPayload(req, 8192).then(body => body?.json()).catch(() => null);
+  const close = closeSchema.safeParse(payload);
+  const started = performance.now();
+  if (close.success) {
+    try {
+      const target = await getWorkEntry(id, close.data.entryId);
+      if (!target) return json({ error: 'Stockout not found.' }, 404);
+      const outcome = await saveOutcome(target.scope, { ...close.data, id: close.data.entryId, savedAt: new Date().toISOString() });
+      logOperation('replenishment.saved', started, { source: outcome.source });
+      return json(outcome);
+    } catch (error) {
+      logFailure('replenishment.save_failed', started, error);
+      return json({ error: 'Could not confirm replenishment. Retry the same stockout.' }, 503);
+    }
+  }
   const parsed = submissionSchema.safeParse(payload);
   if (!parsed.success) return json({ error: 'Check the outlet, product, quantity and follow-up.' }, 400);
   try {
     const visit = parsed.data;
     const savedAt = new Date().toISOString();
     const followUpOn = followUpDate(savedAt, visit.visit.followUp);
-    return json(await saveEntry(id, { ...visit, savedAt, followUpOn, correct: score(visit.visit, visit.scenario) }), 201);
-  } catch {
+    const saved = await saveEntry(id, { ...visit, savedAt, followUpOn, correct: score(visit.visit, visit.scenario) });
+    logOperation('stockout.saved', started, { source: saved.source, scenario: saved.scenario ?? undefined });
+    return json(saved, 201);
+  } catch (error) {
+    logFailure('stockout.save_failed', started, error);
     return json({ error: 'The visit could not be saved. Retry to keep the same entry.' }, 503);
   }
 }

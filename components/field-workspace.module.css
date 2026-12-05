@@ -52,3 +52,12 @@
   .panel fieldset { grid-template-columns: minmax(0, 1fr); }
   .panel { padding: 16px; }
 }
+.panel input:not([type]), .panel input[type=text], .panel input[type=date], .panel input[type=search] { width: 100%; min-height: 44px; color: #142a21; background: #fff; border: 1px solid #bacabf; border-radius: 8px; padding: 7px 10px; font: inherit; }
+.panel button[aria-pressed=true] { background: #e5f0e3; border-color: #739684; }
+.panel .queueAction { justify-self: start; margin-top: 8px; }
+
+.scorecard summary { cursor: pointer; font-weight: 650; margin-bottom: 8px; }
+.scorecard .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.dateShortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin: -7px 0 12px; }
+.panel .dateShortcuts button { min-height: 36px; font-size: 12px; }

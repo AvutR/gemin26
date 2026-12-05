@@ -9,6 +9,7 @@ bash scripts/deploy-gcp.sh --preview
 ```
 
 The first run provisions the services and builds the container. If a new IAM grant is still propagating, rerun the same command after a minute. It reuses the existing Firestore database and service accounts.
+For a scheduled demonstration, add `--warm` to keep one Cloud Run instance warm. Redeploy without it after the demo to avoid ongoing idle charges.
 
 ## Open the app
 

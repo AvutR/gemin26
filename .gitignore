@@ -7,3 +7,5 @@ next-env.d.ts
 .DS_Store
 submission/*.mp4
 *.tsbuildinfo
+
+gha-creds-*.json

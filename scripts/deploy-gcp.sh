@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo 'Usage: bash scripts/deploy-gcp.sh [PROJECT_ID] [REGION] [--preview]'
+  echo 'Usage: bash scripts/deploy-gcp.sh [PROJECT_ID] [REGION] [--preview] [--shared-queue] [--warm]'
 }
 
 die() {
@@ -11,10 +11,14 @@ die() {
 }
 
 preview=false
+shared_queue=false
+min_instances=0
 positionals=()
 for argument in "$@"; do
   case "$argument" in
     --preview) preview=true ;;
+    --shared-queue) shared_queue=true ;;
+    --warm) min_instances=1 ;;
     -h|--help) usage; exit 0 ;;
     -*) usage >&2; die "Unknown option: $argument" ;;
     *) positionals+=("$argument") ;;
@@ -88,8 +92,9 @@ deploy() {
   gcloud run deploy "$service" --source . --project "$project" --region "$region" \
     --build-service-account "projects/$project/serviceAccounts/$build_account" \
     --service-account "$runtime_account" --no-allow-unauthenticated --invoker-iam-check \
-    --port 3000 --memory 512Mi --concurrency 8 --max-instances 2 --timeout 60s \
-    --set-env-vars "GOOGLE_CLOUD_PROJECT=$project,VERTEX_LOCATION=global,VERTEX_MODEL=gemini-3.5-flash" --quiet
+    --startup-probe=httpGet.path=/api/health,httpGet.port=3000,periodSeconds=2,timeoutSeconds=1,failureThreshold=30 \
+    --min "$min_instances" --port 3000 --memory 512Mi --concurrency 8 --max-instances 2 --timeout 60s \
+    --set-env-vars "GOOGLE_CLOUD_PROJECT=$project,VERTEX_LOCATION=global,VERTEX_MODEL=gemini-3.5-flash,FIELD_SHARED_QUEUE=$shared_queue" --quiet
 }
 
 # New IAM bindings can take a short time to reach Cloud Build.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { followUpDate, median, pairedResults, scenarios, score, type Entry } from './field';
+import { confirmedFullDelivery, followUpDate, matchesStockout, median, pairedResults, replenishmentScorecard, scenarios, score, submissionSchema, visitSchema, type Entry } from './field';
 
 const visit = scenarios.tanglish.expected;
 const entry: Entry = {
@@ -29,4 +29,44 @@ test('the stockout score compares every saved field and the median has no synthe
 test('follow-up dates use the rep’s India calendar day across midnight and month boundaries', () => {
   assert.equal(followUpDate('2026-12-31T18:29:59Z', 'Tomorrow'), '2027-01-01');
   assert.equal(followUpDate('2026-12-31T18:30:00Z', 'In two days'), '2027-01-03');
+});
+
+test('scorecard includes overdue open stockouts and excludes current-day and fixture entries', () => {
+  const work = { ...entry, scenario: null, savedAt: '2026-12-02T09:00:00Z', followUpOn: '2026-12-03' };
+  const outcome = { id: work.id, entryId: work.id, action: 'replenished' as const, source: 'manual' as const };
+  const result = replenishmentScorecard([
+    { ...work, outcome: { ...outcome, savedAt: '2026-12-03T18:29:59Z' } },
+    { ...work, outcome: { ...outcome, savedAt: '2026-12-03T18:30:00Z' } },
+    work,
+    { ...work, followUpOn: '2026-12-04' },
+    { ...work, followUpOn: '2026-11-19' },
+    { ...work, scenario: 'tanglish' },
+  ], '2026-12-04T00:00:00Z');
+  assert.deepEqual(result, { due: 3, onTime: 1, medianTurnaroundMs: 120_599_500 });
+  assert.deepEqual(replenishmentScorecard([], '2026-12-04T00:00:00Z'), { due: 0, onTime: 0, medianTurnaroundMs: null });
+});
+
+test('a voice draft cannot override a partial quantity or conflicting delivery details', () => {
+  const full = { explicitlyComplete: true, conflictingDetails: false, deliveredUnits: 24 };
+  assert.equal(confirmedFullDelivery(full, 24), true);
+  assert.equal(confirmedFullDelivery({ ...full, deliveredUnits: null }, 24), true);
+  assert.equal(confirmedFullDelivery({ ...full, deliveredUnits: 23 }, 24), false);
+  assert.equal(confirmedFullDelivery({ ...full, conflictingDetails: true }, 24), false);
+  assert.equal(confirmedFullDelivery({ ...full, explicitlyComplete: false }, 24), false);
+});
+
+test('an exact India follow-up date survives retries while fixtures use relative options', () => {
+  const exact = { ...visit, followUp: '2028-02-29' };
+  assert.equal(visitSchema.safeParse(exact).success, true);
+  assert.equal(visitSchema.safeParse({ ...exact, followUp: '2027-02-29' }).success, false);
+  assert.equal(followUpDate('2028-03-01T01:00:00Z', exact.followUp), exact.followUp);
+  const id = 'ffaebe12-5f0d-4f61-a7ee-122d44c131a2';
+  assert.equal(submissionSchema.safeParse({ ...entry, id, pair: id, visit: exact }).success, false);
+  assert.equal(submissionSchema.safeParse({ ...entry, id, pair: null, scenario: null, visit: exact }).success, true);
+});
+
+test('queue search matches words across outlet and product in any order', () => {
+  assert.equal(matchesStockout(visit, ' 250   MURUGAN '), true);
+  assert.equal(matchesStockout(visit, 'murugan mango'), false);
+  assert.equal(matchesStockout(visit, ' '), true);
 });

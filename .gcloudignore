@@ -8,3 +8,5 @@ submission
 next-env.d.ts
 *.tsbuildinfo
 .DS_Store
+
+gha-creds-*.json

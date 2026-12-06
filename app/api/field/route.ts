@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { closeSchema, followUpDate, scenarioSchema, score, submissionSchema } from '../../../lib/field';
+import { closeSchema, demoVoiceContext, followUpDate, scenarioSchema, score, submissionSchema, voiceQueueContext, voiceStockoutLookup } from '../../../lib/field';
 import { cloudEnabled, extractAudio, extractOutcome, getWorkEntry, listEntries, logFailure, logOperation, saveEntry, saveOutcome, sharedQueue } from '../../../lib/field-server';
 
 export const runtime = 'nodejs';
@@ -22,7 +22,22 @@ export async function GET(req: NextRequest) {
   const existing = session(req);
   const id = existing || randomUUID();
   try {
-    const response = json({ cloudEnabled, sharedQueue, entries: existing || sharedQueue ? await listEntries(id) : [] });
+    const query = req.nextUrl.searchParams;
+    const voiceView = query.get('view') === 'voice';
+    if (voiceView && !existing) return json({ error: 'A RouteNote session is required.' }, 403);
+    if (voiceView && req.nextUrl.searchParams.get('scenario') === 'demo') {
+      return json(demoVoiceContext(new Date().toISOString()));
+    }
+    const entries = existing || sharedQueue ? await listEntries(id) : [];
+    const outlet = query.get('outlet')?.trim();
+    const product = query.get('product')?.trim();
+    if (voiceView && outlet) {
+      if (outlet.length > 120 || (product && product.length > 120)) return json({ error: 'Invalid lookup.' }, 400);
+      return json(voiceStockoutLookup(entries, outlet, product));
+    }
+    const response = json(voiceView
+      ? voiceQueueContext(entries, new Date().toISOString())
+      : { cloudEnabled, sharedQueue, entries });
     if (!existing) response.cookies.set(sessionCookie, id, {
       httpOnly: true, sameSite: 'strict', secure: Boolean(process.env.K_SERVICE), path: '/', maxAge: 30 * 24 * 60 * 60,
     });

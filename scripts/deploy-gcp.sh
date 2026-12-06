@@ -93,8 +93,8 @@ deploy() {
     --build-service-account "projects/$project/serviceAccounts/$build_account" \
     --service-account "$runtime_account" --no-allow-unauthenticated --invoker-iam-check \
     --startup-probe=httpGet.path=/api/health,httpGet.port=3000,periodSeconds=2,timeoutSeconds=1,failureThreshold=30 \
-    --min "$min_instances" --port 3000 --memory 512Mi --concurrency 8 --max-instances 2 --timeout 60s \
-    --set-env-vars "GOOGLE_CLOUD_PROJECT=$project,VERTEX_LOCATION=global,VERTEX_MODEL=gemini-3.5-flash,FIELD_SHARED_QUEUE=$shared_queue" --quiet
+    --min "$min_instances" --port 3000 --memory 512Mi --concurrency 8 --max-instances 2 --timeout 180s \
+    --set-env-vars "GOOGLE_CLOUD_PROJECT=$project,VERTEX_LOCATION=global,VERTEX_MODEL=gemini-3.5-flash,VERTEX_LIVE_MODEL=gemini-3.8-live,VERTEX_LIVE_LOCATION=asia-south1,FIELD_SHARED_QUEUE=$shared_queue" --quiet
 }
 
 # New IAM bindings can take a short time to reach Cloud Build.

@@ -61,3 +61,90 @@
 
 .dateShortcuts { display: flex; flex-wrap: wrap; gap: 6px; margin: -7px 0 12px; }
 .panel .dateShortcuts button { min-height: 36px; font-size: 12px; }
+
+.voicePrimary { margin-bottom: 20px; }
+
+.importPanel { margin-bottom: 16px; }
+.importPanel summary { cursor: pointer; font-weight: 650; }
+.importPanel textarea { width: 100%; border: 1px solid #bacabf; border-radius: 8px; padding: 8px; }
+.importPreview { max-height: 240px; overflow: auto; margin-top: 12px; }
+
+@media (max-width: 600px) { .panel .voiceControls button { min-height: 52px; flex: 1 1 auto; } }
+.workspaces { display: inline-flex; gap: 3px; padding: 4px; margin-bottom: 17px; border-radius: 12px; background: #e4ece4; }
+.workspaces button { min-height: 44px; padding: 7px 15px; border-radius: 9px; color: #385847; font-weight: 680; cursor: pointer; }
+.workspaces button[aria-pressed=true] { background: #fff; color: #123d2a; box-shadow: 0 1px 4px #10291f19; }
+.workspaces button:focus-visible { outline: 2px solid #276647; outline-offset: 2px; }
+.heading p:first-child { text-transform: none; letter-spacing: normal; }
+.heading { margin-bottom: 20px; }
+.columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
+.voicePrimary > section { border-color: #bdd4bf; background: linear-gradient(110deg, #fff 45%, #edf7eb); }
+.practice summary { cursor: pointer; color: #4b6659; font-size: 14px; }
+.practice label, .queueSearch { margin-top: 13px; }
+.queueRow { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 8px; }
+.queueRow span:first-of-type { grid-row: 2; }
+.log .queueBadge { grid-column: 2; grid-row: 1 / 3; align-self: center; padding: 3px 8px; border-radius: 12px; background: #ebf1ed; color: #365847; font-size: 11px; }
+.log .overdue { background: #ffeddf; color: #8d3c16; }
+@media (max-width: 760px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) { .queueFirst .side { grid-row: 1; } }
+
+.panel .talkButton { min-height: 58px; padding-inline: 22px; font-size: 17px; }
+.voicePrompts summary { cursor: pointer; color: #395d4a; font-weight: 650; }
+.voicePrompts label { max-width: 330px; margin-top: 8px; }
+.workQueueRow { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; }
+.workQueueRow > :not(.queueBadge) { grid-column: 1; }
+
+/* Workspace hierarchy */
+.shell { background: #f5f7f4; color: #142822; }
+.top { min-height: 66px; background: #fff; color: #15382b; border-bottom: 1px solid #dfe8e1; }
+.brand { letter-spacing: -.035em; }
+.brand span { background: #174b3b; color: #e5f2d7; }
+.status { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid #e0e9e0; border-radius: 20px; color: #38584a; background: #f5f8f4; }
+.status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #758878; }
+.status[data-connected=true]::before { background: #218451; }
+.heading h1 { font-size: clamp(32px, 5vw, 51px); letter-spacing: -.055em; }
+.heading p { font-size: 15px; margin: 9px 0 0; }
+.panel { border-color: #dce6df; border-radius: 16px; box-shadow: 0 2px 6px #15382b06; }
+.panel button:not(:disabled):hover { border-color: #689680; }
+.panel input::placeholder, .panel textarea::placeholder { color: #5d7267; opacity: 1; }
+.panel summary:focus-visible, .panel textarea:focus-visible { outline: 2px solid #1f6748; outline-offset: 3px; }
+.stats { gap: 8px; }
+.stats div { background: #f1f6f1; padding: 12px; border: 1px solid #e6eee7; }
+.stats span { font-size: 12px; }
+.log li { padding: 13px 0; }
+.log .queueBadge { font-weight: 650; }
+.queueFilters { gap: 6px; }
+.queueFilters button { padding-inline: 10px; }
+.voicePrimary > .voicePanel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, .65fr); gap: 10px 26px; border: 1px solid #194b3d; padding: 25px; color: #f5fbf6; background: radial-gradient(ellipse at 100% 0%, #245b47 0%, #123a30 58%); }
+.voicePanel .voiceIntro h2 { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; font-size: 25px; }
+.voiceMark { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 42px; border-radius: 12px; background: #d9f0c7; color: #174634; }
+.voicePanel .voiceIntro p, .voicePanel .muted { color: #deeee3; }
+.voicePanel .voiceIntro p { margin: 0; }
+.voicePanel .voiceSession { min-width: 0; grid-column: 1; }
+.voicePanel .voiceControls { margin: 4px 0 9px; }
+.voicePanel .primary { background: #dcf3c8; color: #164232; border-color: #dcf3c8; }
+.voicePanel .primary:not(:disabled):hover { background: #eaf8dd; border-color: #eaf8dd; }
+.voicePanel .talkButton { min-height: 54px; }
+.voicePanel .localVoiceUnavailable { border-color: #719a89; background: transparent; color: #eff9f2; }
+.voicePanel :focus-visible { outline-color: #d9f0c7; }
+.voicePanel .voicePrompts, .promptCard { grid-column: 2; grid-row: 1 / 3; min-width: 0; align-self: center; }
+.voicePanel > .voicePrompts, .promptCard { padding: 13px 15px; margin-top: 0; border: 1px solid #d5efdf38; border-radius: 12px; background: #ffffff0c; }
+.voicePanel .voicePrompts summary, .promptCard summary { color: #e4f6e8; cursor: pointer; }
+.promptCard p:last-child { margin-bottom: 0; }
+.voicePanel .voiceSession .voicePrompts { margin-top: 6px; }
+.voicePanel .voicePrompts .log li { border-top-color: #ffffff30; }
+.voicePanel .audio { color: #173e30; background: #edf6ec; }
+.voicePanel .error { color: #842020; }
+@media (max-width: 760px) {
+  .top { padding-inline: 18px; }
+  .content { padding: 24px 16px 44px; }
+  .voicePrimary > .voicePanel { grid-template-columns: minmax(0, 1fr); padding: 17px; gap: 12px; }
+  .voicePanel .voiceIntro h2 { font-size: 22px; }
+  .voicePanel .voiceSession { grid-row: 2; }
+  .voicePanel > .voicePrompts, .promptCard { grid-column: 1; grid-row: auto; }
+  .stats div { padding: 9px; }
+}
+.voicePanel .promptCard p, .voicePanel .voiceSession > p:not(.error), .voicePanel .voiceSession details p { color: #e2f1e6; }
+.voicePanel .audio p { color: #173e30; }

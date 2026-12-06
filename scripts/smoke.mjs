@@ -6,7 +6,7 @@ const base = process.env.APP_URL || 'http://localhost:3000';
 const cloud = process.env.CHECK_CLOUD === '1';
 const initial = await fetch(base);
 assert.equal(initial.status, 200);
-assert.match(await initial.text(), /Log a shelf stockout/);
+assert.match(await initial.text(), /Voice-powered route decisions/);
 
 const liveness = await fetch(new URL('/api/health', base));
 assert.equal(liveness.status, 200);
@@ -29,6 +29,17 @@ const request = (body, session = cookie) => fetch(endpoint, body === undefined ?
   headers: { Cookie: session, 'x-routenote': '1', ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }) },
   body: body instanceof FormData ? body : JSON.stringify(body),
 });
+
+const demoUrl = new URL('/api/field?view=voice&scenario=demo', base);
+const demo = await fetch(demoUrl, { headers: { Cookie: cookie } });
+assert.equal(demo.status, 200);
+const sample = await demo.json();
+assert.equal(sample.scenario, 'Chennai morning route');
+assert.equal(sample.overdue, 1);
+assert.equal(sample.open, 5);
+assert.equal(sample.replenished, 2);
+assert.equal(sample.priorities[0].outlet, 'Sri Murugan Stores');
+assert.deepEqual((await (await request()).json()).entries, bootstrap.entries);
 
 const cases = [
   { scenario: 'tanglish', visit: { outlet: 'Sri Murugan Stores', product: 'Lime Soda 250 ml', units: 24, followUp: 'Tomorrow' } },
@@ -68,7 +79,7 @@ assert.equal((await (await request()).json()).entries.filter(entry => entry.scen
 assert.deepEqual((await (await request(undefined, '')).json()).entries.filter(entry => entry.scenario), []);
 if (!cloud || process.env.CHECK_WORK_QUEUE === '1') {
   const entryId = randomUUID();
-  const work = { id: entryId, pair: null, scenario: null, source: 'manual', elapsedMs: 2000, edits: null, extractionMs: null,
+  const work = { id: entryId, pair: null, scenario: null, source: 'import', elapsedMs: 0, edits: null, extractionMs: null,
     visit: { outlet: 'Smoke Test Outlet', product: 'Cumin Water 330 ml', units: 8, followUp: '2028-02-29' } };
   const saved = await request(work);
   assert.equal(saved.status, 201);
@@ -84,6 +95,13 @@ if (!cloud || process.env.CHECK_WORK_QUEUE === '1') {
     const draft = await request(update);
     assert.equal(draft.status, 200);
     assert.equal((await draft.json()).fullyReplenished, false, 'A replenishment request must not be interpreted as proof of delivery');
+  }
+  const tracking = new URL('/api/field?view=voice&outlet=smoke%20test%20outlet&product=Cumin%20Water%20330%20ml', base);
+  const tracked = await (await fetch(tracking, { headers: { Cookie: cookie } })).json();
+  assert.ok(tracked.matches.some(row => row.id === entryId && row.status === 'pending'));
+  if (!bootstrap.sharedQueue) {
+    const unshared = await (await fetch(tracking, { headers: { Cookie: other } })).json();
+    assert.equal(unshared.count, 0);
   }
   const active = (await (await request()).json()).entries.find(entry => entry.id === entryId);
   assert.equal(active.outcome, undefined);

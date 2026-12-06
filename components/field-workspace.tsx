@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AudioLines, ClipboardList, Download, Mic, Square } from 'lucide-react';
 import {
-  emptyDraft, fields, followUpDate, followUps, matchesStockout, median, outlets, pairedResults, products, replenishmentScorecard, scenarios, submissionSchema, toDraft, visitSchema,
+  decisionScenario, emptyDraft, fields, followUpDate, followUps, matchesStockout, outlets, products, replenishmentScorecard, scenarios, submissionSchema, toDraft, visitSchema,
   type CloseAction, type Draft, type Entry, type Outcome, type Scenario, type Source, type Submission, type Visit,
 } from '../lib/field';
 import styles from './field-workspace.module.css';
+import LiveVoice from './live-voice';
+import StockoutImport from './stockout-import';
 
 type Mode = 'manual' | 'voice';
 type Attempt = { id: string; mode: Mode; started: number };
@@ -53,6 +55,7 @@ export default function FieldWorkspace() {
   const [shared, setShared] = useState(false);
   const [closing, setClosing] = useState<Entry | null>(null);
   const [outcomeDraft, setOutcomeDraft] = useState<{ transcript: string; fullyReplenished: boolean } | null>(null);
+  const [workspace, setWorkspace] = useState<'demo' | 'work'>('demo');
   const [queueFilter, setQueueFilter] = useState<'open' | 'due' | 'closed'>('open');
   const [queueQuery, setQueueQuery] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -82,6 +85,7 @@ export default function FieldWorkspace() {
   useEffect(() => {
     let active = true;
     try {
+      if (localStorage.getItem('routenote.voice-context') === 'work') setWorkspace('work');
       const stored = submissionSchema.safeParse(JSON.parse(localStorage.getItem(pendingKey) || 'null'));
       if (stored.success && !stored.data.scenario) setRecovered(stored.data);
     } catch {
@@ -120,16 +124,23 @@ export default function FieldWorkspace() {
   const today = followUpDate(now, 'Today');
   const service = replenishmentScorecard(work, now);
   const due = open.filter(entry => entry.followUpOn <= today);
+  const outstandingUnits = open.reduce((total, entry) => total + entry.visit.units, 0);
   const view = queueFilter === 'open' ? open : queueFilter === 'due' ? due : closed;
   const queue = view.filter(entry => matchesStockout(entry.visit, queueQuery));
-  const results = pairedResults(entries);
-  const medianTime = median(results.map(result => result.savedMs));
-  const medianPercent = median(results.map(result => result.percent));
-  const scored = entries.filter(entry => entry.correct !== null);
-  const manualRuns = scored.filter(entry => entry.source === 'manual');
-  const voiceRuns = scored.filter(entry => entry.source === 'vertex');
-  const fallbackCount = scored.filter(entry => entry.source === 'fallback').length;
-  const completedSummary = (runs: Entry[]) => `${runs.filter(entry => entry.correct === fields.length).length}/${runs.length}`;
+  const demo = workspace === 'demo';
+  const demoDue = decisionScenario.stockouts.filter(row => row.daysFromToday <= 0);
+  const sampleQueue = queueFilter === 'closed' ? decisionScenario.closed : queueFilter === 'due' ? demoDue : decisionScenario.stockouts;
+  const visibleSample = sampleQueue.filter(row => matchesStockout(row, queueQuery));
+
+  function changeWorkspace(value: 'demo' | 'work') {
+    if (workspace === value) return;
+    setWorkspace(value);
+    setQueueQuery('');
+    setQueueFilter('open');
+    try { localStorage.setItem('routenote.voice-context', value); }
+    catch { /* The selected workspace is still available in this tab. */ }
+  }
+
   const sampleUrl = scenario ? `/field/${scenario}.mp3` : '';
   const practiceMode = !cloud && Boolean(scenario);
 
@@ -148,6 +159,27 @@ export default function FieldWorkspace() {
     setError('');
     setNotice('');
     pendingSave.current = null;
+  }
+
+  function reviewLiveDraft(visit: Partial<Visit>, spoken: string) {
+    if (attempt || closing || recovered) return;
+    begin('voice', null);
+    setScenario(null);
+    const followUp = visit.followUp ? followUpDate(new Date().toISOString(), visit.followUp) : '';
+    const fields = toDraft({ ...visit, followUp });
+    setDraft(fields);
+    setOriginal(fields);
+    setTranscript(spoken);
+    setSource('vertex');
+    setStage('review');
+    requestAnimationFrame(() => visitHeading.current?.focus());
+  }
+
+  function enterAfterVoice(spoken: string) {
+    begin('manual', null);
+    setScenario(null);
+    setTranscript(spoken);
+    requestAnimationFrame(() => visitHeading.current?.focus());
   }
 
   function beginPair() {
@@ -261,7 +293,10 @@ export default function FieldWorkspace() {
     }
     try {
       const saved = await api<Entry>(payload);
-      if (!payload.scenario) clearPending(payload.id);
+      if (!payload.scenario) {
+        clearPending(payload.id);
+        changeWorkspace('work');
+      }
       setEntries(current => [saved, ...current.filter(entry => entry.id !== saved.id)]);
       setNotice(`Saved ${saved.visit.outlet} · ${seconds(saved.elapsedMs)}${saved.correct === null ? '' : ` · ${saved.correct}/4 fields correct`}`);
       setAttempt(null);
@@ -291,6 +326,7 @@ export default function FieldWorkspace() {
       const saved = await api<Entry>(recovered);
       clearPending(saved.id);
       setRecovered(null);
+      changeWorkspace('work');
       setEntries(current => [saved, ...current.filter(entry => entry.id !== saved.id)]);
       setNotice(`Saved ${saved.visit.outlet}.`);
     } catch (err) {
@@ -323,6 +359,25 @@ export default function FieldWorkspace() {
     setOutcomeDraft(null);
     setError('');
     setNotice('');
+  }
+
+  async function reviewVoiceClosure(entryId: string) {
+    setError('');
+    setBusy(true);
+    try {
+      const fresh = await api<{ entries: Entry[] }>();
+      setEntries(fresh.entries);
+      const target = fresh.entries.find(entry => entry.id === entryId && !entry.scenario && !entry.outcome);
+      if (!target) {
+        setError('This stockout is no longer pending. Check the refreshed queue.');
+        return;
+      }
+      beginClose(target);
+    } catch {
+      setError('Could not refresh the stockout. Try again from the queue.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function prepareOutcome() {
@@ -379,13 +434,6 @@ export default function FieldWorkspace() {
     </>;
   }
 
-  function downloadPilot() {
-    exportCsv('routenote-pilot.csv', [
-      'entry_id,pair_id,scenario,source,elapsed_ms,extraction_ms,changed_fields,correct_fields,saved_at',
-      ...entries.filter(entry => entry.scenario).map(entry => [entry.id, entry.pair, entry.scenario, entry.source, entry.elapsedMs, entry.extractionMs, entry.edits, entry.correct, entry.savedAt].join(',')),
-    ]);
-  }
-
   function downloadWork() {
     exportCsv(`routenote-stockouts-${queueFilter}.csv`, [
       'entry_id,outlet,product,units,follow_up,status,logged_at,replenished_at,confirmation_source',
@@ -400,31 +448,38 @@ export default function FieldWorkspace() {
     <main className={styles.shell}>
       <header className={styles.top}>
         <div className={styles.brand}><span><AudioLines size={24} /></span>RouteNote</div>
-        <div className={styles.status}>{ready ? cloud ? 'Vertex AI connected mode' : 'Key-free rehearsal' : 'Starting session'}</div>
+        <div className={styles.status} data-connected={ready && cloud}>{ready ? cloud ? 'Voice enabled' : 'Local demo' : 'Starting session'}</div>
       </header>
       <div className={styles.content}>
         <div className={styles.heading}>
-          <p>FMCG route sales</p>
-          <h1>Log a shelf stockout</h1>
-          <p>Capture one product, the units to replenish, and when to follow up with the outlet.</p>
+          <h1>Voice-powered route decisions</h1>
+          <p>Ask what needs action, then log a shelf stockout or confirm replenishment.</p>
         </div>
-        <div className={styles.columns}>
+        <nav className={styles.workspaces} aria-label="Route workspace">
+          <button type="button" aria-pressed={demo} onClick={() => changeWorkspace('demo')}>Sample route</button>
+          <button type="button" aria-pressed={!demo} onClick={() => changeWorkspace('work')}>My stockouts</button>
+        </nav>
+        {!attempt && !closing && !recovered && <div className={styles.voicePrimary}><LiveVoice key={workspace} scenario={workspace}
+          enabled={ready && cloud} onReview={reviewLiveDraft} onManual={enterAfterVoice} onCloseReview={reviewVoiceClosure} onRecord={() => { setScenario(null); begin('voice', null); requestAnimationFrame(() => visitHeading.current?.focus()); }} /></div>}
+        <div className={`${styles.columns} ${attempt || closing || recovered ? '' : styles.queueFirst}`}>
           <section className={styles.panel} aria-labelledby="visit-heading">
-            <h2 id="visit-heading" ref={visitHeading} tabIndex={-1}>{closing ? 'Confirm replenishment' : attempt ? attempt.mode === 'manual' ? 'Manual entry' : 'Voice entry' : 'New visit'}</h2>
+            <h2 id="visit-heading" ref={visitHeading} tabIndex={-1}>{closing ? 'Confirm replenishment' : attempt ? attempt.mode === 'manual' ? 'Manual entry' : 'Voice entry' : 'Add a stockout'}</h2>
             {notice && <p role="status" className={styles.success}>{notice}</p>}
             {error && <p role="alert" className={styles.error}>{error}</p>}
             {!ready && error && <button disabled={busy} onClick={refresh}>Retry connection</button>}
             {!attempt && closing && <>
               <p><strong>{closing.visit.outlet}</strong> · {closing.visit.product} · {closing.visit.units} units</p>
-              {cloud && <>
-                <p>Record what arrived. Gemini drafts a confirmation only if the note says the full requested quantity was delivered.</p>
+              <details>
+                <summary>Record a delivery note</summary>
+                <p>{cloud ? 'Record what arrived. Gemini can propose a confirmation when the note reports full delivery.'
+                  : 'Record or play back the note locally, then confirm the delivery manually.'}</p>
                 {audioControls()}
-                <button disabled={busy || recording || !clip} onClick={prepareOutcome}>Review voice update</button>
+                <button disabled={!cloud || busy || recording || !clip} onClick={prepareOutcome}>Review voice update</button>
                 {outcomeDraft && <div className={styles.audio}>
                   <p><strong>{outcomeDraft.fullyReplenished ? 'Full replenishment reported' : 'Keep this stockout open'}</strong></p>
                   <p>{outcomeDraft.transcript || 'No clear speech detected.'}</p>
                 </div>}
-              </>}
+              </details>
               <div className={styles.actions}>
                 {outcomeDraft?.fullyReplenished ? <button className={styles.primary} disabled={busy || recording} onClick={() => closeStockout('vertex')}>Confirm replenishment</button>
                   : <button className={styles.primary} disabled={busy || recording} onClick={() => closeStockout('manual')}>Confirm all {closing.visit.units} units arrived</button>}
@@ -440,13 +495,19 @@ export default function FieldWorkspace() {
                 <p>Finish the other entry mode for the same audio clip.</p>
                 <button className={styles.primary} onClick={() => begin(opposite(pair.first), pair)}>Start {opposite(pair.first)} entry</button>
               </> : <>
-                <label>Scenario
-                  <select value={scenario ?? ''} onChange={event => { setScenario((event.target.value || null) as Scenario | null); setPair(null); setNotice(''); }}>
-                    <option value="tanglish">{scenarios.tanglish.label}</option>
-                    <option value="hinglish">{scenarios.hinglish.label}</option>
-                    <option value="">Own visit</option>
-                  </select>
-                </label>
+                <div className={styles.actions}>
+                  <button disabled={!ready} onClick={() => { setScenario(null); begin('voice', null); }}><Mic size={18} /> Record or upload</button>
+                  <button className={styles.primary} disabled={!ready} onClick={() => { setScenario(null); begin('manual', null); }}>Enter manually</button>
+                </div>
+                <details className={styles.practice} open={scenario ? true : undefined}>
+                  <summary>Practice with a recording</summary>
+                  <label>Practice clip
+                    <select value={scenario ?? ''} onChange={event => { setScenario((event.target.value || null) as Scenario | null); setPair(null); setNotice(''); }}>
+                      <option value="">Select an audio clip</option>
+                      <option value="tanglish">{scenarios.tanglish.label}</option>
+                      <option value="hinglish">{scenarios.hinglish.label}</option>
+                    </select>
+                  </label>
                 {scenario ? <>
                   <p>Synthetic speech with added background noise. Complete both modes using the same clip.</p>
                   <label>Start with
@@ -455,12 +516,9 @@ export default function FieldWorkspace() {
                       <option value="voice">Voice entry</option>
                     </select>
                   </label>
-                  <button className={styles.primary} disabled={!ready} onClick={beginPair}>Start comparison</button>
-                </> : <div className={styles.actions}>
-                  <button className={styles.primary} disabled={!ready || !cloud} onClick={() => begin('voice', null)}><Mic size={18} /> Record or upload</button>
-                  <button disabled={!ready} onClick={() => begin('manual', null)}>Enter manually</button>
-                </div>}
-                {!cloud && <p className={styles.muted}>Sample drafts in rehearsal use preset fields and are excluded from time-saved results. Live audio extraction requires the GCP deployment.</p>}
+                  <button className={styles.primary} disabled={!ready} onClick={beginPair}>Try this clip</button>
+                </> : null}
+                </details>
               </>}
             </>}
             {attempt && <>
@@ -470,11 +528,12 @@ export default function FieldWorkspace() {
               </div>}
               {stage === 'capture' && <>
                 {!scenario && <>
-                  <p>Record a consenting rep’s own summary with sample data, up to 30 seconds. Audio is sent to Vertex AI for extraction.</p>
+                  <p>{cloud ? 'Record a note up to 30 seconds. Gemini processes it when you select Extract CRM draft.'
+                    : 'Record up to 30 seconds or upload a clip for playback. Fill in the stockout manually to save it.'}</p>
                   {audioControls()}
                 </>}
                 <div className={styles.actions}>
-                  <button className={styles.primary} disabled={busy || recording || (scenario ? !heard : !clip)} onClick={prepare}>
+                  <button className={styles.primary} disabled={busy || recording || (scenario ? !heard : !cloud || !clip)} onClick={prepare}>
                     {busy ? 'Extracting fields…' : practiceMode ? 'Load rehearsal draft' : 'Extract CRM draft'}
                   </button>
                   <button disabled={busy || recording || Boolean(scenario && !heard)} onClick={() => setStage('review')}>Fill in manually</button>
@@ -513,15 +572,17 @@ export default function FieldWorkspace() {
           </section>
           <aside className={styles.side}>
             <section className={styles.panel} aria-labelledby="log-heading">
-              <div className={styles.panelHeader}><h2 id="log-heading"><ClipboardList size={20} /> Follow-up queue</h2>
-                <button aria-label="Export current queue as CSV" title="Export current queue as CSV" disabled={!queue.length} onClick={downloadWork}><Download size={18} /></button></div>
-              <p className={styles.muted}>{shared ? 'Shared distributor queue' : 'This browser’s queue'}</p>
+              <div className={styles.panelHeader}><h2 id="log-heading"><ClipboardList size={20} /> Replenishment queue</h2>
+                {!demo && <button aria-label="Export current queue as CSV" title="Export current queue as CSV" disabled={!queue.length} onClick={downloadWork}><Download size={18} /></button>}</div>
+              <p className={styles.muted}>{demo ? `${decisionScenario.name} · Sample data` : shared ? 'Shared distributor queue' : 'Your queue on this browser'}</p>
               <div className={styles.stats}>
-                <div><strong>{due.length}</strong><span>Due or overdue</span></div>
-                <div><strong>{open.reduce((total, entry) => total + entry.visit.units, 0)}</strong><span>Units outstanding</span></div>
-                <div><strong>{closed.length}</strong><span>Replenished</span></div>
+                <div><strong>{demo ? demoDue.length : due.length}</strong><span>Due or overdue</span></div>
+                <div><strong>{demo ? decisionScenario.stockouts.reduce((sum, row) => sum + row.units, 0) : outstandingUnits}</strong><span>Units outstanding</span></div>
+                <div><strong>{demo ? decisionScenario.closed.length : closed.length}</strong><span>Replenished</span></div>
               </div>
-              <details className={styles.scorecard} open>
+              {ready && <StockoutImport save={submission => api<Entry>(submission)}
+                onSaved={entry => { setEntries(current => [entry, ...current.filter(row => row.id !== entry.id)]); changeWorkspace('work'); }} />}
+              {!demo && work.length > 0 && <details className={styles.scorecard}>
                 <summary>Replenishment performance</summary>
                 <div className={styles.stats}>
                   <div><strong>{service.due ? `${Math.round(100 * service.onTime / service.due)}%` : '—'}</strong><span>On time · {service.onTime}/{service.due} due</span></div>
@@ -529,35 +590,34 @@ export default function FieldWorkspace() {
                     ? `${Math.round(service.medianTurnaroundMs / 60_000)}m` : `${(service.medianTurnaroundMs / 3_600_000).toFixed(1)}h`}</strong><span>Median to replenish</span></div>
                 </div>
                 <p className={styles.muted}>Stockouts due in the 14 days through yesterday. Turnaround uses confirmed replenishments.</p>
-              </details>
-              <label>Find stockouts<input type="search" placeholder="Outlet or product" value={queueQuery} onChange={event => setQueueQuery(event.target.value)} /></label>
-              <div className={styles.actions}>
-                <button aria-pressed={queueFilter === 'due'} onClick={() => setQueueFilter('due')}>Due ({due.length})</button>
-                <button aria-pressed={queueFilter === 'open'} onClick={() => setQueueFilter('open')}>Open ({open.length})</button>
-                <button aria-pressed={queueFilter === 'closed'} onClick={() => setQueueFilter('closed')}>Replenished ({closed.length})</button>
-                <button disabled={busy || recording} onClick={refresh}>Refresh</button>
+              </details>}
+              <label className={styles.queueSearch}>Find stockouts<input type="search" placeholder="Outlet or product" value={queueQuery} onChange={event => setQueueQuery(event.target.value)} /></label>
+              <div className={`${styles.actions} ${styles.queueFilters}`}>
+                <button aria-pressed={queueFilter === 'due'} onClick={() => setQueueFilter('due')}>Due ({demo ? demoDue.length : due.length})</button>
+                <button aria-pressed={queueFilter === 'open'} onClick={() => setQueueFilter('open')}>Pending ({demo ? decisionScenario.stockouts.length : open.length})</button>
+                <button aria-pressed={queueFilter === 'closed'} onClick={() => setQueueFilter('closed')}>Replenished ({demo ? decisionScenario.closed.length : closed.length})</button>
+                {!demo && <button disabled={busy || recording} onClick={refresh}>Refresh</button>}
               </div>
+              {demo ? <ul className={styles.log}>
+                {!visibleSample.length && <li>No stockouts match your search.</li>}
+                {visibleSample.map(row => <li key={row.reference} className={styles.queueRow}>
+                  <strong>{row.outlet}</strong>
+                  <span>{row.product} · {row.units} units</span>
+                  <span className={`${styles.queueBadge} ${row.timing === 'Overdue' ? styles.overdue : ''}`}>{row.timing}</span>
+                </li>)}
+              </ul> : <>
               {!queue.length && <p className={styles.muted}>{queueQuery.trim() && view.length
                 ? 'No stockouts match your search.'
-                : queueFilter === 'open' ? 'No open stockouts.' : queueFilter === 'due' ? 'No stockouts are due.' : 'No confirmed replenishments yet.'}</p>}
-              <ul className={styles.log}>{queue.map(entry => <li key={entry.id}>
+                : queueFilter === 'open' ? 'No open stockouts. Add one manually or import an Excel sheet.' : queueFilter === 'due' ? 'No stockouts are due.' : 'No confirmed replenishments yet.'}</p>}
+              <ul className={styles.log}>{queue.map(entry => <li key={entry.id} className={styles.workQueueRow}>
                 <strong>{entry.visit.outlet}</strong>
                 <span>{entry.visit.product} · {entry.visit.units} units</span>
+                <span className={`${styles.queueBadge} ${!entry.outcome && entry.followUpOn < today ? styles.overdue : ''}`}>{entry.outcome ? 'Replenished' : entry.followUpOn < today ? 'Overdue' : 'Pending'}</span>
                 <span>{entry.outcome ? `Confirmed ${followUpDate(entry.outcome.savedAt, 'Today')}`
                   : `${entry.followUpOn < today ? 'Overdue' : entry.followUpOn === today ? 'Due today' : 'Follow up'} · ${entry.followUpOn}`}</span>
                 {!entry.outcome && <button className={styles.queueAction} disabled={busy || recording || Boolean(attempt || closing)} onClick={() => beginClose(entry)}>Log replenishment</button>}
               </li>)}</ul>
-            </section>
-            <section className={styles.panel} aria-labelledby="pilot-heading">
-              <div className={styles.panelHeader}><h2 id="pilot-heading">Pilot results</h2>
-                <button aria-label="Download pilot timing CSV" disabled={!entries.some(entry => entry.scenario)} onClick={downloadPilot}><Download size={18} /></button></div>
-              <div className={styles.stats}>
-                <div><strong>{results.length}</strong><span>Correct pairs</span></div>
-                <div><strong>{medianTime === null ? '—' : seconds(medianTime)}</strong><span>Median saved</span></div>
-                <div><strong>{medianPercent === null ? '—' : `${Math.round(medianPercent)}%`}</strong><span>Median reduction</span></div>
-              </div>
-              <p className={styles.muted}>Time runs from start to save click and includes listening, extraction and corrections. Results use matched manual and live voice runs with all four fields correct.</p>
-              {(manualRuns.length > 0 || voiceRuns.length > 0 || fallbackCount > 0) && <p className={styles.muted}>All fields correct · Manual {completedSummary(manualRuns)} · Live voice {completedSummary(voiceRuns)} · {fallbackCount} saved manual fallbacks</p>}
+              </>}
             </section>
           </aside>
         </div>

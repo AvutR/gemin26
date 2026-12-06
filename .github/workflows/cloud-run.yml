@@ -58,4 +58,4 @@ jobs:
           gcloud run services describe routenote --project "$GCP_PROJECT" --region "$GCP_REGION" --format='value(status.url)'
           gcloud run deploy routenote --source . --project "$GCP_PROJECT" --region "$GCP_REGION" \
             --build-service-account "projects/$GCP_PROJECT/serviceAccounts/routenote-build@$GCP_PROJECT.iam.gserviceaccount.com" \
-            --update-labels "git-sha=$GITHUB_SHA" --quiet
+            --timeout 180s --update-labels "git-sha=$GITHUB_SHA" --quiet

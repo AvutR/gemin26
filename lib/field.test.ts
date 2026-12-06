@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { confirmedFullDelivery, followUpDate, matchesStockout, median, pairedResults, replenishmentScorecard, scenarios, score, submissionSchema, visitSchema, type Entry } from './field';
+import { confirmedFullDelivery, followUpDate, matchesStockout, median, pairedResults, replenishmentScorecard, scenarios, score, submissionSchema, visitSchema, voiceQueueContext, type Entry } from './field';
 
 const visit = scenarios.tanglish.expected;
 const entry: Entry = {
@@ -69,4 +69,17 @@ test('queue search matches words across outlet and product in any order', () => 
   assert.equal(matchesStockout(visit, ' 250   MURUGAN '), true);
   assert.equal(matchesStockout(visit, 'murugan mango'), false);
   assert.equal(matchesStockout(visit, ' '), true);
+});
+
+test('voice context uses only prioritized due operational stockouts', () => {
+  const work = { ...entry, scenario: null, followUpOn: '2026-12-04' };
+  const closed = { ...work, outcome: { id: work.id, entryId: work.id, action: 'replenished' as const, source: 'manual' as const, savedAt: work.savedAt } };
+  const result = voiceQueueContext([
+    work, { ...work, visit: { ...work.visit, units: 80 } },
+    { ...work, followUpOn: '2026-12-03' }, { ...work, followUpOn: '2026-12-06' }, closed, entry,
+  ], '2026-12-04T00:00:00Z');
+  assert.equal(result.open, 4);
+  assert.equal(result.dueToday, 2);
+  assert.equal(result.overdue, 1);
+  assert.deepEqual(result.priorities.map(row => [row.reference, row.units]), [['Q1', 24], ['Q2', 80], ['Q3', 24]]);
 });

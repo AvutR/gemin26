@@ -38,7 +38,7 @@ export const scenarios = {
 } satisfies Record<string, { label: string; expected: Visit }>;
 export const scenarioSchema = z.enum(['tanglish', 'hinglish']);
 export type Scenario = z.infer<typeof scenarioSchema>;
-export const sourceSchema = z.enum(['manual', 'vertex', 'rehearsal', 'fallback']);
+export const sourceSchema = z.enum(['manual', 'vertex', 'rehearsal', 'fallback', 'import']);
 export type Source = z.infer<typeof sourceSchema>;
 export const submissionSchema = z.object({
   id: z.uuid(),
@@ -50,6 +50,7 @@ export const submissionSchema = z.object({
   extractionMs: z.number().int().min(0).max(3_600_000).nullable(),
   visit: visitSchema,
 }).refine(value => Boolean(value.pair) === Boolean(value.scenario), 'Pilot attempts require a scenario and pair ID.')
+  .refine(value => !value.scenario || value.source !== 'import', 'Imported stockouts are operational records.')
   .refine(value => !value.scenario || relativeFollowUp.safeParse(value.visit.followUp).success, 'Pilot attempts use the fixed follow-up options.');
 export type Submission = z.infer<typeof submissionSchema>;
 export const closeSchema = z.object({
@@ -121,7 +122,78 @@ export function confirmedFullDelivery(
     (draft.deliveredUnits === null || draft.deliveredUnits >= requestedUnits);
 }
 
-export function matchesStockout(visit: Visit, query: string) {
+export function matchesStockout(visit: Pick<Visit, 'outlet' | 'product'>, query: string) {
   const text = `${visit.outlet} ${visit.product}`.normalize('NFC').toLocaleLowerCase('en-IN');
   return query.normalize('NFC').trim().toLocaleLowerCase('en-IN').split(/\s+/).every(word => text.includes(word));
+}
+
+export function voiceQueueContext(entries: Entry[], now: string) {
+  const today = followUpDate(now, 'Today');
+  const work = entries.filter(entry => !entry.scenario);
+  const open = work.filter(entry => !entry.outcome);
+  const due = open.filter(entry => entry.followUpOn <= today);
+  const priorities = due.sort((a, b) => a.followUpOn.localeCompare(b.followUpOn) ||
+    b.visit.units - a.visit.units || a.savedAt.localeCompare(b.savedAt) || a.id.localeCompare(b.id))
+    .slice(0, 5)
+    .map((entry, index) => ({
+      reference: `Q${index + 1}`, outlet: entry.visit.outlet, product: entry.visit.product,
+      units: entry.visit.units, followUpOn: entry.followUpOn,
+    }));
+  return {
+    today, open: open.length, dueToday: due.filter(entry => entry.followUpOn === today).length,
+    overdue: due.filter(entry => entry.followUpOn < today).length,
+    outstandingUnits: open.reduce((total, entry) => total + entry.visit.units, 0),
+    replenished: work.length - open.length, priorities,
+  };
+}
+
+export const decisionScenario = {
+  name: 'Chennai morning route',
+  question: 'Which outlet should I call first, and why?',
+  stockouts: [
+    { reference: 'Q1', outlet: 'Sri Murugan Stores', product: 'Lime Soda 250 ml', units: 24, daysFromToday: -1, timing: 'Overdue' },
+    { reference: 'Q2', outlet: 'Lakshmi Mini Mart', product: 'Cola 250 ml', units: 36, daysFromToday: 0, timing: 'Due today' },
+    { reference: 'Q3', outlet: 'Kaveri Provisions', product: 'Mango Drink 500 ml', units: 12, daysFromToday: 0, timing: 'Due today' },
+    { reference: 'Q4', outlet: 'Nila Stores', product: 'Orange Drink 500 ml', units: 18, daysFromToday: 1, timing: 'Due tomorrow' },
+    { reference: 'Q5', outlet: 'Anbu Supermarket', product: 'Cola 250 ml', units: 48, daysFromToday: 2, timing: 'Due in two days' },
+  ],
+  closed: [
+    { reference: 'R1', outlet: 'Velan Mart', product: 'Orange Drink 500 ml', units: 24, timing: 'Replenished' },
+    { reference: 'R2', outlet: 'Parkside Stores', product: 'Lime Soda 250 ml', units: 12, timing: 'Replenished' },
+  ],
+  example: 'Call Sri Murugan Stores first. Its stockout is overdue, even though Lakshmi Mini Mart needs more units. Confirm 24 units of Lime Soda 250 ml with dispatch.',
+} as const;
+
+export function demoVoiceContext(now: string) {
+  const today = followUpDate(now, 'Today');
+  const priorities = decisionScenario.stockouts.map(({ reference, outlet, product, units, daysFromToday }) => ({
+    reference, outlet, product, units,
+    followUpOn: new Date(Date.parse(today) + daysFromToday * 86_400_000).toISOString().slice(0, 10),
+  }));
+  return {
+    scenario: decisionScenario.name, today, open: priorities.length,
+    dueToday: priorities.filter(row => row.followUpOn === today).length,
+    overdue: priorities.filter(row => row.followUpOn < today).length,
+    outstandingUnits: priorities.reduce((total, row) => total + row.units, 0),
+    replenished: decisionScenario.closed.length,
+    recentReplenishments: decisionScenario.closed,
+    priorities,
+  };
+}
+
+export function voiceStockoutLookup(entries: Entry[], outlet: string, product?: string) {
+  const normalize = (text: string) => text.trim().normalize('NFC').toLocaleLowerCase('en-IN').replace(/\s+/g, ' ');
+  const matches = entries.filter(entry => !entry.scenario && normalize(entry.visit.outlet) === normalize(outlet) &&
+    (!product || normalize(entry.visit.product) === normalize(product)));
+  const summarize = (entry: Entry) => ({
+    id: entry.id, outlet: entry.visit.outlet, product: entry.visit.product, units: entry.visit.units,
+    followUpOn: entry.followUpOn, status: entry.outcome ? 'replenished' : 'pending',
+    replenishedAt: entry.outcome?.savedAt,
+  });
+  const pending = matches.filter(entry => !entry.outcome);
+  return {
+    count: matches.length, pendingCount: pending.length,
+    uniquePending: pending.length === 1 ? summarize(pending[0]) : null,
+    matches: matches.slice(0, 8).map(summarize),
+  };
 }
